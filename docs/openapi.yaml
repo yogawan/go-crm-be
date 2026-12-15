@@ -1,0 +1,1353 @@
+openapi: 3.1.0
+info:
+  title: Go CRM Backend API
+  version: 1.0.0
+  description: |
+    REST API backend untuk sistem CRM berbasis Go (`net/http`), GORM, dan PostgreSQL.
+    Mendukung manajemen penuh untuk **Companies**, **Contacts**, **Deals**, dan **Activities**
+    dengan paginasi terstandar, pencarian case-insensitive, preloading relasi, serta transaksi database.
+
+servers:
+  - url: http://localhost:8080
+    description: Local Development Server
+
+tags:
+  - name: System
+    description: Health check dan metadata layanan
+  - name: Companies
+    description: Manajemen data perusahaan dan relasinya
+  - name: Contacts
+    description: Manajemen kontak pelanggan dan relasinya
+  - name: Deals
+    description: Manajemen pipeline penjualan dan transisi stage
+  - name: Activities
+    description: Manajemen aktivitas, log interaksi, dan penyelesaian tugas
+
+paths:
+  /:
+    get:
+      tags: [System]
+      summary: Service metadata
+      operationId: getRoot
+      responses:
+        "200":
+          description: Metadata layanan aktif
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service:
+                    type: string
+                    example: go-crm-be
+                  status:
+                    type: string
+                    example: running
+                  version:
+                    type: string
+                    example: v1
+
+  /health:
+    get:
+      tags: [System]
+      summary: Liveness check
+      operationId: getHealth
+      responses:
+        "200":
+          description: Layanan HTTP berjalan normal
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  timestamp:
+                    type: string
+                    format: date-time
+                    example: "2026-12-15T05:30:00Z"
+
+  /health/database:
+    get:
+      tags: [System]
+      summary: Database connectivity check
+      operationId: getDatabaseHealth
+      responses:
+        "200":
+          description: Koneksi PostgreSQL aktif
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  database:
+                    type: string
+                    example: connected
+                  latency_ms:
+                    type: integer
+                    example: 4
+                  timestamp:
+                    type: string
+                    format: date-time
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Ping database gagal
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/companies:
+    post:
+      tags: [Companies]
+      summary: Create company
+      operationId: createCompany
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCompanyRequest"
+      responses:
+        "201":
+          description: Company berhasil dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Company"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    get:
+      tags: [Companies]
+      summary: List companies
+      operationId: listCompanies
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/SearchParam"
+        - name: industry
+          in: query
+          description: Filter berdasarkan industri (exact match, case-insensitive)
+          schema:
+            type: string
+            example: Technology
+      responses:
+        "200":
+          description: Daftar company dengan paginasi
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Company"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/companies/{id}:
+    parameters:
+      - $ref: "#/components/parameters/IDParam"
+    get:
+      tags: [Companies]
+      summary: Get company by ID
+      operationId: getCompanyById
+      responses:
+        "200":
+          description: Detail company beserta preloaded contacts dan deals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Company"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    patch:
+      tags: [Companies]
+      summary: Update company
+      operationId: updateCompany
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCompanyRequest"
+      responses:
+        "200":
+          description: Company berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Company"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    delete:
+      tags: [Companies]
+      summary: Delete company
+      operationId: deleteCompany
+      responses:
+        "204":
+          description: Company berhasil dihapus
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/companies/{id}/contacts:
+    parameters:
+      - $ref: "#/components/parameters/IDParam"
+      - $ref: "#/components/parameters/PageParam"
+      - $ref: "#/components/parameters/LimitParam"
+      - $ref: "#/components/parameters/SearchParam"
+    get:
+      tags: [Companies]
+      summary: List contacts by company
+      operationId: listCompanyContacts
+      responses:
+        "200":
+          description: Daftar contact milik company terkait
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Contact"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/companies/{id}/deals:
+    parameters:
+      - $ref: "#/components/parameters/IDParam"
+      - $ref: "#/components/parameters/PageParam"
+      - $ref: "#/components/parameters/LimitParam"
+      - $ref: "#/components/parameters/SearchParam"
+      - $ref: "#/components/parameters/DealStageParam"
+      - $ref: "#/components/parameters/MinValueParam"
+      - $ref: "#/components/parameters/MaxValueParam"
+    get:
+      tags: [Companies]
+      summary: List deals by company
+      operationId: listCompanyDeals
+      responses:
+        "200":
+          description: Daftar deal milik company terkait
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Deal"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/contacts:
+    post:
+      tags: [Contacts]
+      summary: Create contact
+      operationId: createContact
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateContactRequest"
+      responses:
+        "201":
+          description: Contact berhasil dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Contact"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    get:
+      tags: [Contacts]
+      summary: List contacts
+      operationId: listContacts
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/SearchParam"
+        - name: company_id
+          in: query
+          description: Filter berdasarkan ID company
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: Daftar contact dengan paginasi
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Contact"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/contacts/{id}:
+    parameters:
+      - $ref: "#/components/parameters/IDParam"
+    get:
+      tags: [Contacts]
+      summary: Get contact by ID
+      operationId: getContactById
+      responses:
+        "200":
+          description: Detail contact beserta preloaded company, deals, dan activities
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Contact"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    patch:
+      tags: [Contacts]
+      summary: Update contact
+      operationId: updateContact
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateContactRequest"
+      responses:
+        "200":
+          description: Contact berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Contact"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    delete:
+      tags: [Contacts]
+      summary: Delete contact
+      operationId: deleteContact
+      responses:
+        "204":
+          description: Contact berhasil dihapus
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/contacts/{id}/deals:
+    parameters:
+      - $ref: "#/components/parameters/IDParam"
+      - $ref: "#/components/parameters/PageParam"
+      - $ref: "#/components/parameters/LimitParam"
+      - $ref: "#/components/parameters/SearchParam"
+      - $ref: "#/components/parameters/DealStageParam"
+      - $ref: "#/components/parameters/MinValueParam"
+      - $ref: "#/components/parameters/MaxValueParam"
+    get:
+      tags: [Contacts]
+      summary: List deals by contact
+      operationId: listContactDeals
+      responses:
+        "200":
+          description: Daftar deal milik contact terkait
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Deal"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/contacts/{id}/activities:
+    parameters:
+      - $ref: "#/components/parameters/IDParam"
+      - $ref: "#/components/parameters/PageParam"
+      - $ref: "#/components/parameters/LimitParam"
+      - $ref: "#/components/parameters/SearchParam"
+      - $ref: "#/components/parameters/ActivityTypeParam"
+      - $ref: "#/components/parameters/CompletedParam"
+    get:
+      tags: [Contacts]
+      summary: List activities by contact
+      operationId: listContactActivities
+      responses:
+        "200":
+          description: Daftar activity milik contact terkait
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Activity"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/deals:
+    post:
+      tags: [Deals]
+      summary: Create deal
+      operationId: createDeal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDealRequest"
+      responses:
+        "201":
+          description: Deal berhasil dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Deal"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    get:
+      tags: [Deals]
+      summary: List deals
+      operationId: listDeals
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/SearchParam"
+        - $ref: "#/components/parameters/DealStageParam"
+        - name: company_id
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: contact_id
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: "#/components/parameters/MinValueParam"
+        - $ref: "#/components/parameters/MaxValueParam"
+      responses:
+        "200":
+          description: Daftar deal dengan paginasi
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Deal"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/deals/{id}:
+    parameters:
+      - $ref: "#/components/parameters/IDParam"
+    get:
+      tags: [Deals]
+      summary: Get deal by ID
+      operationId: getDealById
+      responses:
+        "200":
+          description: Detail deal beserta preloaded company, contact, dan activities
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Deal"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    patch:
+      tags: [Deals]
+      summary: Update deal
+      operationId: updateDeal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDealRequest"
+      responses:
+        "200":
+          description: Deal berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Deal"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    delete:
+      tags: [Deals]
+      summary: Delete deal
+      operationId: deleteDeal
+      responses:
+        "204":
+          description: Deal berhasil dihapus
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/deals/{id}/stage:
+    parameters:
+      - $ref: "#/components/parameters/IDParam"
+    patch:
+      tags: [Deals]
+      summary: Update deal pipeline stage
+      description: Mengubah stage deal secara transaksional dan otomatis mencatat activity bertipe `note` jika terjadi perubahan stage.
+      operationId: updateDealStage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDealStageRequest"
+      responses:
+        "200":
+          description: Stage deal berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Deal"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/deals/{id}/activities:
+    parameters:
+      - $ref: "#/components/parameters/IDParam"
+      - $ref: "#/components/parameters/PageParam"
+      - $ref: "#/components/parameters/LimitParam"
+      - $ref: "#/components/parameters/SearchParam"
+      - $ref: "#/components/parameters/ActivityTypeParam"
+      - $ref: "#/components/parameters/CompletedParam"
+    get:
+      tags: [Deals]
+      summary: List activities by deal
+      operationId: listDealActivities
+      responses:
+        "200":
+          description: Daftar activity milik deal terkait
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Activity"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/activities:
+    post:
+      tags: [Activities]
+      summary: Create activity
+      operationId: createActivity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateActivityRequest"
+      responses:
+        "201":
+          description: Activity berhasil dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Activity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    get:
+      tags: [Activities]
+      summary: List activities
+      operationId: listActivities
+      parameters:
+        - $ref: "#/components/parameters/PageParam"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/SearchParam"
+        - $ref: "#/components/parameters/ActivityTypeParam"
+        - $ref: "#/components/parameters/CompletedParam"
+        - name: contact_id
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+        - name: deal_id
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: Daftar activity dengan paginasi
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Activity"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/activities/{id}:
+    parameters:
+      - $ref: "#/components/parameters/IDParam"
+    get:
+      tags: [Activities]
+      summary: Get activity by ID
+      operationId: getActivityById
+      responses:
+        "200":
+          description: Detail activity beserta preloaded contact dan deal
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Activity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    patch:
+      tags: [Activities]
+      summary: Update activity
+      operationId: updateActivity
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateActivityRequest"
+      responses:
+        "200":
+          description: Activity berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Activity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    delete:
+      tags: [Activities]
+      summary: Delete activity
+      operationId: deleteActivity
+      responses:
+        "204":
+          description: Activity berhasil dihapus
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/activities/{id}/complete:
+    parameters:
+      - $ref: "#/components/parameters/IDParam"
+    patch:
+      tags: [Activities]
+      summary: Mark activity as completed
+      description: Mengisi `completed_at` dengan timestamp UTC saat ini.
+      operationId: completeActivity
+      responses:
+        "200":
+          description: Activity ditandai selesai
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Activity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  parameters:
+    IDParam:
+      name: id
+      in: path
+      required: true
+      description: ID numerik resource
+      schema:
+        type: integer
+        minimum: 1
+        example: 1
+    PageParam:
+      name: page
+      in: query
+      description: Nomor halaman (mulai dari 1)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitParam:
+      name: limit
+      in: query
+      description: Jumlah item per halaman (maksimal 100)
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    SearchParam:
+      name: search
+      in: query
+      description: Kata kunci pencarian case-insensitive pada kolom teks utama
+      schema:
+        type: string
+    DealStageParam:
+      name: stage
+      in: query
+      description: Filter stage deal
+      schema:
+        type: string
+        enum: [lead, qualified, proposal, negotiation, closed_won, closed_lost]
+    MinValueParam:
+      name: min_value
+      in: query
+      description: Nilai minimum deal
+      schema:
+        type: number
+    MaxValueParam:
+      name: max_value
+      in: query
+      description: Nilai maksimum deal
+      schema:
+        type: number
+    ActivityTypeParam:
+      name: type
+      in: query
+      description: Filter jenis aktivitas
+      schema:
+        type: string
+        enum: [call, email, meeting, task, note]
+    CompletedParam:
+      name: completed
+      in: query
+      description: Filter status penyelesaian (`true` atau `false`)
+      schema:
+        type: string
+        enum: ["true", "false"]
+
+  responses:
+    BadRequest:
+      description: Validasi input atau format JSON tidak valid
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Invalid request parameters
+              details:
+                name: name is required
+    NotFound:
+      description: Resource tidak ditemukan
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: NOT_FOUND
+              message: Company not found
+    InternalError:
+      description: Kesalahan internal server atau database
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: An unexpected database error occurred
+
+  schemas:
+    PaginationMeta:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          format: int64
+          example: 100
+        total_pages:
+          type: integer
+          example: 5
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              example: Invalid request parameters
+            details:
+              type: object
+              additionalProperties:
+                type: string
+
+    Company:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Acme Corp
+        industry:
+          type: string
+          example: Technology
+        website:
+          type: string
+          example: https://acme.example.com
+        phone:
+          type: string
+          example: "+1-555-0100"
+        email:
+          type: string
+          example: hello@acme.example.com
+        address:
+          type: string
+          example: 100 Market St
+        contacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Contact"
+        deals:
+          type: array
+          items:
+            $ref: "#/components/schemas/Deal"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateCompanyRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          example: Acme Corp
+        industry:
+          type: string
+          example: Technology
+        website:
+          type: string
+          example: https://acme.example.com
+        phone:
+          type: string
+          example: "+1-555-0100"
+        email:
+          type: string
+          example: hello@acme.example.com
+        address:
+          type: string
+          example: 100 Market St
+
+    UpdateCompanyRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        industry:
+          type: string
+        website:
+          type: string
+        phone:
+          type: string
+        email:
+          type: string
+        address:
+          type: string
+
+    Contact:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        company_id:
+          type: integer
+          nullable: true
+          example: 1
+        company:
+          $ref: "#/components/schemas/Company"
+        first_name:
+          type: string
+          example: Jane
+        last_name:
+          type: string
+          example: Doe
+        email:
+          type: string
+          example: jane.doe@acme.example.com
+        phone:
+          type: string
+          example: "+1-555-0123"
+        job_title:
+          type: string
+          example: VP of Engineering
+        deals:
+          type: array
+          items:
+            $ref: "#/components/schemas/Deal"
+        activities:
+          type: array
+          items:
+            $ref: "#/components/schemas/Activity"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateContactRequest:
+      type: object
+      required: [first_name, last_name]
+      properties:
+        company_id:
+          type: integer
+          nullable: true
+          example: 1
+        first_name:
+          type: string
+          example: Jane
+        last_name:
+          type: string
+          example: Doe
+        email:
+          type: string
+          example: jane.doe@acme.example.com
+        phone:
+          type: string
+          example: "+1-555-0123"
+        job_title:
+          type: string
+          example: VP of Engineering
+
+    UpdateContactRequest:
+      type: object
+      properties:
+        company_id:
+          type: integer
+          nullable: true
+        first_name:
+          type: string
+        last_name:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        job_title:
+          type: string
+
+    Deal:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        company_id:
+          type: integer
+          nullable: true
+          example: 1
+        contact_id:
+          type: integer
+          nullable: true
+          example: 1
+        company:
+          $ref: "#/components/schemas/Company"
+        contact:
+          $ref: "#/components/schemas/Contact"
+        title:
+          type: string
+          example: Enterprise Annual Subscription
+        value:
+          type: number
+          format: double
+          example: 48000.0
+        currency:
+          type: string
+          example: USD
+        stage:
+          type: string
+          enum: [lead, qualified, proposal, negotiation, closed_won, closed_lost]
+          example: qualified
+        expected_close_date:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2027-01-31T00:00:00Z"
+        activities:
+          type: array
+          items:
+            $ref: "#/components/schemas/Activity"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateDealRequest:
+      type: object
+      required: [title]
+      properties:
+        company_id:
+          type: integer
+          nullable: true
+          example: 1
+        contact_id:
+          type: integer
+          nullable: true
+          example: 1
+        title:
+          type: string
+          example: Enterprise Annual Subscription
+        value:
+          type: number
+          format: double
+          example: 48000.0
+        currency:
+          type: string
+          default: USD
+          example: USD
+        stage:
+          type: string
+          enum: [lead, qualified, proposal, negotiation, closed_won, closed_lost]
+          default: lead
+          example: qualified
+        expected_close_date:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2027-01-31T00:00:00Z"
+
+    UpdateDealRequest:
+      type: object
+      properties:
+        company_id:
+          type: integer
+          nullable: true
+        contact_id:
+          type: integer
+          nullable: true
+        title:
+          type: string
+        value:
+          type: number
+          format: double
+        currency:
+          type: string
+        stage:
+          type: string
+          enum: [lead, qualified, proposal, negotiation, closed_won, closed_lost]
+        expected_close_date:
+          type: string
+          format: date-time
+          nullable: true
+
+    UpdateDealStageRequest:
+      type: object
+      required: [stage]
+      properties:
+        stage:
+          type: string
+          enum: [lead, qualified, proposal, negotiation, closed_won, closed_lost]
+          example: negotiation
+
+    Activity:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        contact_id:
+          type: integer
+          nullable: true
+          example: 1
+        deal_id:
+          type: integer
+          nullable: true
+          example: 1
+        contact:
+          $ref: "#/components/schemas/Contact"
+        deal:
+          $ref: "#/components/schemas/Deal"
+        type:
+          type: string
+          enum: [call, email, meeting, task, note]
+          example: meeting
+        subject:
+          type: string
+          example: Technical Architecture Review
+        description:
+          type: string
+          example: Review API security and deployment timeline
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2026-12-20T14:00:00Z"
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateActivityRequest:
+      type: object
+      required: [type, subject]
+      properties:
+        contact_id:
+          type: integer
+          nullable: true
+          example: 1
+        deal_id:
+          type: integer
+          nullable: true
+          example: 1
+        type:
+          type: string
+          enum: [call, email, meeting, task, note]
+          example: meeting
+        subject:
+          type: string
+          example: Technical Architecture Review
+        description:
+          type: string
+          example: Review API security and deployment timeline
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2026-12-20T14:00:00Z"
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    UpdateActivityRequest:
+      type: object
+      properties:
+        contact_id:
+          type: integer
+          nullable: true
+        deal_id:
+          type: integer
+          nullable: true
+        type:
+          type: string
+          enum: [call, email, meeting, task, note]
+        subject:
+          type: string
+        description:
+          type: string
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true

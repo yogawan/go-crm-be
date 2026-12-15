@@ -1,0 +1,8 @@
+:root {
+  --scalar-font: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+}
