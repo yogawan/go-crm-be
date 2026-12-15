@@ -32,7 +32,7 @@ func TestScalarDocsEndpoints(t *testing.T) {
 			path:        "/docs/",
 			wantStatus:  http.StatusOK,
 			wantType:    "text/html",
-			wantContain: "Go CRM API Reference",
+			wantContain: "Go CRM API Documentation",
 		},
 		{
 			name:        "OpenAPI YAML specification",
