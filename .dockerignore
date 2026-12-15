@@ -1,0 +1,17 @@
+.git
+.gitignore
+.github
+.env
+.env.*
+!.env.example
+.agents
+.claude
+skills-lock.json
+bin/
+tmp/
+/tmp/
+*.out
+*.exe
+Dockerfile
+fly.toml
+README.md
