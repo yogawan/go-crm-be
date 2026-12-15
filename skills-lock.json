@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "fly-io": {
+      "commit": "c5b8f29e24c67112039f0a32b420b2ac35cd8a31",
+      "computedHash": "4f90e5cd19621ade28cd04d23be84d74776b65add5a5ea1716fda42585f17701",
+      "skillPath": "skills/ops/fly-io/SKILL.md",
+      "source": "fellowship-dev/dogfooded-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
